@@ -1,91 +1,20 @@
-name: Skirmites Android APK Build
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
+name: APK
+on: [push, workflow_dispatch]
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Unpack game.zip if present
-        run: if [ -f game.zip ]; then unzip -oq game.zip -x '.github/*'; fi
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - run: unzip -o '*.zip'
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
-
-      - name: Install Dependencies
-        run: npm install
-
-      - name: Build Web Game
-        run: npm run build
-
-      - name: Create Capacitor Config
-        run: |
-          cat > capacitor.config.ts <<'EOF'
-          import type { CapacitorConfig } from '@capacitor/cli';
-
-          const config: CapacitorConfig = {
-            appId: 'com.skirmites.game',
-            appName: 'Mini 21 Warzone',
-            webDir: 'dist'
-          };
-
-          export default config;
-          EOF
-
-      - name: Add Android Platform
-        run: npx cap add android
-
-      - name: Sync Android
-        run: npx cap sync android
-
-      - name: Install image tool
-        run: sudo apt-get update && sudo apt-get install -y imagemagick
-
-      - name: App icon, landscape and camera
-        run: |
-          M=android/app/src/main/AndroidManifest.xml
-          sed -i 's|<activity|<activity android:screenOrientation="sensorLandscape"|' $M
-          sed -i 's|</manifest>|<uses-permission android:name="android.permission.CAMERA" />\n<uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>|' $M
-          if [ -f icon.png ]; then
-            RES=android/app/src/main/res
-            rm -rf $RES/mipmap-anydpi-v26
-            for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-              d=$RES/mipmap-${pair%:*}
-              s=${pair#*:}
-              mkdir -p $d
-              convert icon.png -resize ${s}x${s}^ -gravity center -extent ${s}x${s} $d/ic_launcher.png
-              cp $d/ic_launcher.png $d/ic_launcher_round.png
-            done
-            echo "Icon added"
-          else
-            echo "::warning::icon.png not found, default icon used"
-          fi
-
-      - name: Build Debug APK
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          name: Skirmites-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          gradle-version: '8.7'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mini21-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
