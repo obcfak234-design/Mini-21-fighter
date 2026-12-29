@@ -1,11 +1,11 @@
-name: Build game APKs
+name: Build MINI21 APK
 
 on:
   push:
   workflow_dispatch:
 
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -19,74 +19,52 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Build every zip
+      - name: Build APK
         shell: bash
         run: |
-          set -uo pipefail
-          shopt -s nullglob
-          mkdir -p out work
-          zips=(*.zip)
-          if [ ${#zips[@]} -eq 0 ]; then
-            echo "No zip files found in repo root"
-            exit 1
-          fi
-          failed=0
-          for z in "${zips[@]}"; do
-            name="${z%.zip}"
-            echo "::group::$name"
-            unzip -qo "$z" -d "work/$name"
-            pkg=$(find "work/$name" -name package.json -not -path '*/node_modules/*' | head -n 1)
-            if (cd "$(dirname "$pkg")" && (npm ci || npm install) && npm run build); then
-              cp "$(dirname "$pkg")/dist/index.html" "out/$name.html"
-            else
-              echo "::error::Build failed: $z"
-              failed=1
-            fi
-            echo "::endgroup::"
-          done
-          exit $failed
+          set -euo pipefail
+          mkdir -p src app/www
+          for z in *.zip; do unzip -qo "$z" -d src; done
+          cfg=$(find . -path '*mini21/config.xml' | head -n 1)
+          if [ -z "$cfg" ]; then echo "mini21 folder not found"; exit 1; fi
+          game=$(dirname "$cfg")
+          cp -r "$game/index.html" "$game/css" "$game/js" "$game/lib" app/www/
+          if [ -d "$game/assets" ]; then cp -r "$game/assets" app/www/; fi
 
-      - name: Make APKs
-        if: always()
-        shell: bash
-        run: |
-          shopt -s nullglob
-          mkdir -p apk
-          i=0
-          failed=0
-          for html in out/*.html; do
-            i=$((i+1))
-            name=$(basename "$html" .html)
-            app="$RUNNER_TEMP/app$i"
-            mkdir -p "$app/www"
-            cp "$html" "$app/www/index.html"
-            echo "::group::Game $i = $name"
-            if (
-              set -e
-              cd "$app"
-              echo "{\"appId\":\"com.mygames.game$i\",\"appName\":\"Game $i\",\"webDir\":\"www\"}" > capacitor.config.json
-              npm init -y >/dev/null
-              npm install @capacitor/core@8 @capacitor/android@8 @capacitor/cli@8
-              npx cap add android
-              m=android/app/src/main/AndroidManifest.xml
-              sed -i 's/android:name=".MainActivity"/& android:screenOrientation="sensorLandscape"/' "$m"
-              if grep -q getUserMedia www/index.html; then
-                sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA" />\n    <application#' "$m"
-              fi
-              cd android
-              ./gradlew assembleDebug --no-daemon
-            ); then
-              cp "$app/android/app/build/outputs/apk/debug/app-debug.apk" "apk/game$i-$name.apk"
-            else
-              echo "::error::APK failed: $name"
-              failed=1
-            fi
-            echo "::endgroup::"
-          done
-          exit $failed
+          cd app
+          echo '{"appId":"com.mini21.warzone","appName":"MINI 21 WAR ZONE","webDir":"www"}' > capacitor.config.json
+          npm init -y >/dev/null
+          npm install @capacitor/core@8 @capacitor/android@8 @capacitor/cli@8
+          npx cap add android
+
+          sed -i 's/android:name=".MainActivity"/& android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+
+          cat > android/app/src/main/java/com/mini21/warzone/MainActivity.java <<'JAVA'
+          package com.mini21.warzone;
+
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (!hasFocus) return;
+                  WindowInsetsControllerCompat c =
+                      WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  c.setSystemBarsBehavior(
+                      WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  c.hide(WindowInsetsCompat.Type.systemBars());
+              }
+          }
+          JAVA
+
+          cd android
+          ./gradlew assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
-          name: game-apks
-          path: apk/*.apk
+          name: mini21-apk
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
